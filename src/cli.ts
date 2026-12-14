@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util'
 import { CodegenError } from './errors.js'
 import { generatePrepared, generateSource } from './generate.js'
 import { collectJobs } from './inputs.js'
+import { STEP_NAME } from './plan.js'
 import { prepareFeature, validationReport } from './prepare.js'
 import { type RunnerName, resolveRunner } from './runners.js'
 import { type FeatureSource, readSource, textSource } from './source.js'
@@ -20,14 +21,15 @@ const HELP = `feat2test ${version}
 Generate deterministic tests from Gherkin Features.
 
 Usage:
-  feat2test generate <feature> <output> --runner <name> [--check]
-  feat2test generate <output> --stdin|--text <text> --format <format> --source <id> --runner <name>
+  feat2test generate <feature> <output> --runner <name> [--check] [--keep <method>]...
+  feat2test generate <output> --stdin|--text <text> --format <format> --source <id> --runner <name> [--keep <method>]...
   feat2test validate <feature> --runner <name> [--json]
   feat2test validate --stdin|--text <text> --format <format> --source <id> --runner <name> [--json]
 
 Options:
   -r, --runner <name>  Test runner: vitest, node:test
       --check          Check freshness of existing generated files without writing
+      --keep <method>  Keep this Step Adapter method as written; repeat or separate with commas
       --stdin          Read Feature text from stdin, without an input file
       --text <text>    Supply Feature text directly
       --format <name>  Text format: feature, mdg (required for text)
@@ -52,6 +54,7 @@ function readArgs() {
       options: {
         runner: { type: 'string', short: 'r' },
         check: { type: 'boolean' },
+        keep: { type: 'string', multiple: true },
         stdin: { type: 'boolean' },
         text: { type: 'string' },
         format: { type: 'string' },
@@ -83,6 +86,11 @@ async function main(): Promise<void> {
   }
   if (command === 'validate' && values.check) usage('--check belongs to generate, not validate.')
   if (command === 'generate' && values.json) usage('--json belongs to validate.')
+  if (command === 'validate' && values.keep) usage('--keep belongs to generate, not validate.')
+  const keep = (values.keep ?? []).flatMap((value) => value.split(',')).map((name) => name.trim())
+  if (keep.some((name) => !STEP_NAME.test(name))) {
+    usage('--keep takes Step Adapter method names, such as --keep orderExists.')
+  }
   if (!isText && (values.format !== undefined || values.source !== undefined)) {
     usage('--format and --source belong to text input, not a physical source.')
   }
@@ -118,7 +126,7 @@ async function main(): Promise<void> {
 
   let results: GenerationReport[]
   if (source) {
-    results = [await generateSource(source, positionals[0] as string, { check, runner })]
+    results = [await generateSource(source, positionals[0] as string, { check, keep, runner })]
   } else {
     const jobs = await collectJobs(
       path.resolve(positionals[0] as string),
@@ -131,10 +139,15 @@ async function main(): Promise<void> {
     }
     results = []
     for (const job of prepared)
-      results.push(await generatePrepared(job.feature, job.output, { check, runner }))
+      results.push(await generatePrepared(job.feature, job.output, { check, keep, runner }))
   }
   let scenarioCount = 0
   let stepCount = 0
+  const found = new Set(results.flatMap((result) => result.keptMethods))
+  for (const name of new Set(keep)) {
+    if (!found.has(name))
+      process.stderr.write(`Warning: --keep ${name}: no Step Adapter declares it\n`)
+  }
   for (const result of results) {
     scenarioCount += result.scenarioCount
     stepCount += result.stepCount

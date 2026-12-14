@@ -139,6 +139,58 @@ export function createSteps() {
     expect((await invoke([...command, '--check'], cwd)).code).toBe(0)
   })
 
+  test('keeps the methods --keep names and regenerates the rest', async () => {
+    const cwd = await fixture('keep')
+    const command = ['generate', 'payment.feature', 'out', '--runner', 'node:test']
+    expect((await invoke(command, cwd)).code).toBe(0)
+    const adapter = path.join(cwd, 'out/payment.feature.steps.ts')
+    await writeFile(
+      adapter,
+      `export function createSteps() {
+  return {
+    paymentIsReady(): void { /* written paymentIsReady */ },
+    refundIsReady(): void { /* written refundIsReady */ },
+    obsolete(): void { /* written obsolete */ },
+  }
+}
+`,
+    )
+    await writeFile(
+      path.join(cwd, 'payment.feature'),
+      [
+        'Feature: Payment',
+        '  Scenario Outline: Accepted',
+        '    Given payment <amount> is ready <!-- paymentIsReady -->',
+        '    And a refund is ready <!-- refundIsReady -->',
+        '    Examples:',
+        '      | amount |',
+        '      | 10     |',
+        '',
+      ].join('\n'),
+    )
+    const kept = await invoke(
+      [...command, '--keep', 'paymentIsReady', '--keep', 'refundIsReady,missingMethod'],
+      cwd,
+    )
+    expect(kept.code, kept.stderr).toBe(0)
+    expect(kept.stderr).toBe('Warning: --keep missingMethod: no Step Adapter declares it\n')
+    const result = await readFile(adapter, 'utf8')
+    expect(result).toContain('written paymentIsReady')
+    expect(result).toContain('written refundIsReady')
+    expect(result).not.toContain('obsolete')
+    expect((await invoke([...command, '--check', '--keep', 'paymentIsReady'], cwd)).code).toBe(0)
+    expect((await invoke([...command, '--check'], cwd)).code).toBe(1)
+
+    const invalid = await invoke([...command, '--keep', 'not-a-method'], cwd)
+    expect(invalid.code).toBe(2)
+    expect(invalid.stderr).toContain('--keep takes Step Adapter method names')
+    const validate = await invoke(
+      ['validate', 'payment.feature', '-r', 'vitest', '--keep', 'x'],
+      cwd,
+    )
+    expect(validate.code).toBe(2)
+  })
+
   test('generates directories recursively', async () => {
     const cwd = await fixture('directory')
     await mkdir(path.join(cwd, 'nested'))
