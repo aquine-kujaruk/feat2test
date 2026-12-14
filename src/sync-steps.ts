@@ -18,6 +18,7 @@ export function synchronizeStepAdapter(plan: FeaturePlan, source: string, label:
   const { object, comments } = stepObject(source, label)
   const expected = new Map(plan.steps.map((step) => [step.method, step]))
   const retained = new Map<string, StepMember>()
+  const dropped: string[] = []
 
   for (const member of object.properties) {
     if (
@@ -41,7 +42,25 @@ export function synchronizeStepAdapter(plan: FeaturePlan, source: string, label:
     const step = expected.get(name)
     if (step && !retained.has(name) && matchesParameters(callable.params, step)) {
       retained.set(name, member)
+    } else if (!(step && retained.has(name)) && !isPending(callable)) {
+      dropped.push(
+        step
+          ? `${name}: its parameters no longer match (${parametersOf(step)})`
+          : `${name}: no step in the Feature uses it`,
+      )
     }
+  }
+  if (dropped.length > 0) {
+    const pending = [...expected.keys()].filter((name) => !retained.has(name))
+    throw new CodegenError(
+      'STEP_ADAPTER_CONFLICT',
+      [
+        `${label}: synchronizing would discard written step implementations:`,
+        ...dropped.map((line) => `  - ${line}`),
+        ...(pending.length > 0 ? [`New pending steps: ${pending.join(', ')}.`] : []),
+        'Rename each method or its parameters to match the Feature to keep it, or delete it to discard it.',
+      ].join('\n'),
+    )
   }
 
   const steps = [...expected.values()]
@@ -99,6 +118,35 @@ export function synchronizeStepAdapter(plan: FeaturePlan, source: string, label:
   return updated.startsWith(legacyHeader)
     ? ADAPTER_HEADER + updated.slice(legacyHeader.length)
     : updated
+}
+
+/** An empty body, or the scaffolded body that only throws PENDING, holds no written check. */
+function isPending(callable: Node): boolean {
+  if (
+    callable.type !== 'ObjectMethod' &&
+    callable.type !== 'FunctionExpression' &&
+    callable.type !== 'ArrowFunctionExpression'
+  )
+    return false
+  const body = callable.body
+  if (body.type === 'BlockStatement' && body.body.length === 0) return true
+  if (body.type !== 'BlockStatement' || body.body.length !== 1) return false
+  const statement = body.body[0]
+  if (statement?.type !== 'ThrowStatement') return false
+  const error = statement.argument
+  const message = error.type === 'NewExpression' ? error.arguments[0] : undefined
+  return (
+    error.type === 'NewExpression' &&
+    error.callee.type === 'Identifier' &&
+    error.callee.name === 'Error' &&
+    error.arguments.length === 1 &&
+    message?.type === 'StringLiteral' &&
+    message.value.startsWith('PENDING: ')
+  )
+}
+
+function parametersOf(step: StepDefinition): string {
+  return step.params.map((param) => `${param.name}: ${param.type}`).join(', ') || 'none'
 }
 
 function isGroupHeading(comment: Comment): boolean {
