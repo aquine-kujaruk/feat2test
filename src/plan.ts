@@ -13,7 +13,7 @@ import type {
 
 const PLACEHOLDER = /<([^<>]+)>/g
 const NAME_COMMENT = /<!--(.*?)-->/gs
-const STEP_NAME = /^[a-z][A-Za-z0-9]*$/
+export const STEP_NAME = /^[a-z][A-Za-z0-9]*$/
 const RESERVED = new Set([
   'arguments',
   'await',

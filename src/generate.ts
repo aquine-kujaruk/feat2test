@@ -5,7 +5,7 @@ import { type PreparedFeature, prepareFeature } from './prepare.js'
 import { GENERATED_HEADER } from './render.js'
 import { type RunnerName, resolveRunner } from './runners.js'
 import { type FeatureSource, readSource, textSource } from './source.js'
-import { synchronizeStepAdapter } from './sync-steps.js'
+import { stepMethodNames, synchronizeStepAdapter } from './sync-steps.js'
 import type { GenerationReport } from './types.js'
 
 export { outputPrefix } from './source.js'
@@ -13,6 +13,8 @@ export { outputPrefix } from './source.js'
 export interface GenerateOptions {
   readonly runner: RunnerName
   readonly check?: boolean
+  /** Step methods copied as written, even when the Feature no longer matches them. */
+  readonly keep?: readonly string[]
 }
 
 /**
@@ -55,10 +57,17 @@ export async function generatePrepared(
   const stepAdapterPath = path.join(output, `${prefix}.steps.ts`)
 
   const currentStepAdapter = await read(stepAdapterPath)
+  const keep = new Set(options.keep)
   const stepAdapter =
     currentStepAdapter === undefined
       ? prepared.initialAdapter
-      : synchronizeStepAdapter(plan, currentStepAdapter, display(stepAdapterPath))
+      : synchronizeStepAdapter(plan, currentStepAdapter, display(stepAdapterPath), keep)
+  const keptMethods =
+    currentStepAdapter === undefined || keep.size === 0
+      ? []
+      : stepMethodNames(currentStepAdapter, display(stepAdapterPath)).filter((name) =>
+          keep.has(name),
+        )
   const stepAdapterChanged = currentStepAdapter !== stepAdapter
 
   if (options.check) {
@@ -81,6 +90,7 @@ export async function generatePrepared(
   }
 
   return {
+    keptMethods,
     scenarioCount: plan.scenarios.length,
     stepAdapterPath,
     stepAdapterWritten: !options.check && stepAdapterChanged,

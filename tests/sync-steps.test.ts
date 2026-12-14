@@ -421,3 +421,65 @@ function helper() { return 42 }
     )
   })
 })
+
+describe('kept step methods', () => {
+  const quantity = { name: 'quantity', type: 'string' } as const
+  const keepSync = (source: string, keep: string[], ...steps: StepDefinition[]) => {
+    const kept = new Set(keep)
+    const result = synchronizeStepAdapter(plan(steps), source, 'shop.feature.steps.ts', kept)
+    expect(() => parse(result, { sourceType: 'module', plugins: ['typescript'] })).not.toThrow()
+    expect(synchronizeStepAdapter(plan(steps), result, 'shop.feature.steps.ts', kept)).toBe(result)
+    return result
+  }
+  const written = `export function createSteps() {
+  return {
+    // Context
+    orderExists(): void {
+      assert.ok(order) // written check
+    },
+    // Action
+    orderIsPaid(): void {
+      pay(order)
+    },
+  }
+}
+`
+
+  test('keeps a named method whose parameters changed in place of the pending method', () => {
+    const result = keepSync(
+      written,
+      ['orderExists'],
+      step('orderExists', [quantity]),
+      step('orderIsPaid', [], 'Action'),
+    )
+    expect(result).toContain('assert.ok(order) // written check')
+    expect(result).toContain('orderExists(): void {')
+    expect(result).not.toContain('PENDING: orderExists')
+    expect(result).toContain('pay(order)')
+  })
+
+  test('keeps a named method that no step uses after the role groups', () => {
+    const result = keepSync(
+      written,
+      ['orderExists'],
+      step('orderIsPlaced'),
+      step('orderIsPaid', [], 'Action'),
+    )
+    expect(result).toContain('assert.ok(order) // written check')
+    expect(result).toContain("throw new Error('PENDING: orderIsPlaced')")
+    expect(result.indexOf('orderExists(')).toBeGreaterThan(result.indexOf('orderIsPaid('))
+  })
+
+  test('regenerates every method it does not name, as without the option', () => {
+    const desired = [step('orderExists', [quantity]), step('orderIsPaid', [], 'Action')]
+    const result = keepSync(written, ['orderIsPaid'], ...desired)
+    expect(result).not.toContain('written check')
+    expect(result).toContain("throw new Error('PENDING: orderExists')")
+    expect(result).toBe(sync(written, ...desired))
+  })
+
+  test('leaves an adapter untouched when a kept method already sits after the groups', () => {
+    const result = keepSync(written, ['orderExists'], step('orderIsPaid', [], 'Action'))
+    expect(keepSync(result, ['orderExists'], step('orderIsPaid', [], 'Action'))).toBe(result)
+  })
+})

@@ -15,13 +15,14 @@ The input can be a `.feature` file, a `.feature.md` file, or a directory. Direct
 recursively, and their structure is preserved in the output directory.
 
 ```text
-feat2test generate <feature> <output> --runner <vitest|node:test> [--check]
+feat2test generate <feature> <output> --runner <vitest|node:test> [--check] [--keep <method>]...
 ```
 
 Options:
 
 - `-r, --runner`: required test runner.
 - `--check`: validates without writing; fails if the test or Step Adapter is missing or out of date.
+- `--keep <method>`: keeps that Step Adapter method as written; see [Keeping written methods](#keeping-written-methods).
 - `--debug`: includes the stack trace.
 - `--help`, `--version`: displays help or version information.
 
@@ -147,6 +148,25 @@ methods from the step words, have no names and fail with `MISSING_STEP_NAME`. To
 implementation, name its steps with the method the adapter already declares, for example
 `<!-- theShopIsOpen -->`; any other name starts a new pending method. Earlier versions read the
 comment as an unbound placeholder, so named Features need the comments removed to generate there.
+
+### Keeping written methods
+
+Generation never stops to ask. To keep a written method that a changed Feature would replace or
+remove, name it with `--keep`. Repeat the option or separate names with commas:
+
+```bash
+npx feat2test generate features test/features --runner vitest --keep orderExists,orderIsPaid
+```
+
+- A kept method whose step changed its parameters stays as written in that step's place. No
+  `PENDING` method replaces it, so adapt its parameters to the Feature before you run the tests.
+- A kept method that no step uses stays after the role groups. Move its code into the new method,
+  then generate without `--keep` to remove it.
+- Every method that `--keep` does not name is synchronized as described above.
+- A name that no Step Adapter declares prints a warning; generation still succeeds.
+
+`--keep` applies to one run only. With `--check`, pass the same names, or the check reports the
+adapter as out of date.
 
 Methods remain in a flat object. Synchronization orders them by role and first occurrence in the
 Feature, with one generated heading per nonempty group. Existing duplicate headings are repaired;

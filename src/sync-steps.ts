@@ -13,11 +13,21 @@ import type { FeaturePlan, StepDefinition } from './types.js'
 
 type StepMember = ObjectMethod | ObjectProperty
 
-/** Rebuild the method list in Feature order, copying retained implementations verbatim. */
-export function synchronizeStepAdapter(plan: FeaturePlan, source: string, label: string): string {
+/**
+ * Rebuild the method list in Feature order, copying retained implementations verbatim.
+ * Methods named in `keep` are copied as written even when their signature no longer
+ * matches the Feature or no step uses them; those without a step follow the role groups.
+ */
+export function synchronizeStepAdapter(
+  plan: FeaturePlan,
+  source: string,
+  label: string,
+  keep: ReadonlySet<string> = new Set(),
+): string {
   const { object, comments } = stepObject(source, label)
   const expected = new Map(plan.steps.map((step) => [step.method, step]))
   const retained = new Map<string, StepMember>()
+  const extras = new Map<string, StepMember>()
 
   for (const member of object.properties) {
     if (
@@ -39,15 +49,18 @@ export function synchronizeStepAdapter(plan: FeaturePlan, source: string, label:
     }
 
     const step = expected.get(name)
-    if (step && !retained.has(name) && matchesParameters(callable.params, step)) {
+    if (retained.has(name) || extras.has(name)) continue
+    if (step && (keep.has(name) || matchesParameters(callable.params, step))) {
       retained.set(name, member)
+    } else if (!step && keep.has(name)) {
+      extras.set(name, member)
     }
   }
 
   const steps = [...expected.values()]
   const headings = comments.filter(isGroupHeading)
   const signaturesMatch =
-    retained.size === expected.size && retained.size === object.properties.length
+    retained.size === expected.size && retained.size + extras.size === object.properties.length
   if (
     signaturesMatch &&
     (headings.length === 0 || groupsMatch(steps, object, retained, headings))
@@ -76,16 +89,20 @@ export function synchronizeStepAdapter(plan: FeaturePlan, source: string, label:
       trailing.push(comment)
     }
   }
-  for (const [name, member] of retained) {
+  const render = (member: StepMember): string => {
     const leading = (leadingByMember.get(member) ?? [])
       .map((comment) => `    ${textOf(source, comment)}${newline}`)
       .join('')
     const tail = (trailingByMember.get(member) ?? [])
       .map((comment) => ` ${textOf(source, comment)}`)
       .join('')
-    implementations.set(name, `${leading}    ${textOf(source, member)},${tail}`)
+    return `${leading}    ${textOf(source, member)},${tail}`
   }
-  const methods = renderStepMethods(steps, implementations, newline)
+  for (const [name, member] of retained) implementations.set(name, render(member))
+  const kept = [...extras.values()].map(render).join(newline)
+  const methods = [renderStepMethods(steps, implementations, newline), kept]
+    .filter(Boolean)
+    .join(`${newline}${newline}`)
   const notes = trailing.map((comment) => `    ${textOf(source, comment)}`).join(newline)
   const contents = [methods, notes].filter(Boolean).join(newline)
   const close = (object.end as number) - 1
@@ -99,6 +116,17 @@ export function synchronizeStepAdapter(plan: FeaturePlan, source: string, label:
   return updated.startsWith(legacyHeader)
     ? ADAPTER_HEADER + updated.slice(legacyHeader.length)
     : updated
+}
+
+/** The methods of an adapter, by name, in their written order. */
+export function stepMethodNames(source: string, label: string): string[] {
+  return stepObject(source, label).object.properties.flatMap((member) =>
+    member.type !== 'SpreadElement' &&
+    !member.computed &&
+    (member.key.type === 'Identifier' || member.key.type === 'StringLiteral')
+      ? [member.key.type === 'Identifier' ? member.key.name : member.key.value]
+      : [],
+  )
 }
 
 function isGroupHeading(comment: Comment): boolean {

@@ -36,6 +36,8 @@ export interface FeaturePlan {
 }
 
 export interface GenerationReport {
+  /** Methods named by `keep` that this Feature's Step Adapter declares. */
+  readonly keptMethods: readonly string[]
   readonly scenarioCount: number
   readonly stepAdapterPath: string
   readonly stepAdapterWritten: boolean
